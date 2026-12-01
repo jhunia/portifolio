@@ -312,3 +312,17 @@ body.has-cursor, body.has-cursor a, body.has-cursor button { cursor: none; }
   fill: none; stroke: url(#signGold); stroke-width: 5; stroke-linecap: round;
   stroke-dasharray: 1; stroke-dashoffset: calc(1 - var(--sw, 0));
 }
+
+/* ============================================================
+   Performance: phones and slow machines
+   ============================================================ */
+/* letters: fade + rise only; animating blur on hundreds of letters is costly */
+.is-touch .ch b { filter: none; transform: translateY(.12em); transition: opacity .35s var(--ease), transform .35s var(--ease), color .6s; }
+.is-touch .ch b.on { transform: none; }
+/* one soft glow on the signature instead of two large ones */
+.is-touch .sign { filter: drop-shadow(0 0 8px #d6aa6e66); }
+/* without post-processing, the vignette is a cheap static CSS layer */
+body.is-direct::after {
+  content: ""; position: fixed; inset: 0; z-index: 1; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 45%, #0000 45%, #05040399 100%);
+}

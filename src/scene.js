@@ -39,7 +39,11 @@ export class World {
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: 'high-performance' }));
     r.setClearColor(INK, 1);
     // above 1.5x the extra pixels cost a lot (bloom runs on every pixel) for little visible gain
-    r.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.25 : 1.5));
+    // phones: 1x pixels (their screens are small, and every pixel runs the floor shader)
+    r.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1 : 1.5));
+    // phones skip post-processing entirely and render straight to the screen;
+    // the vignette is done in CSS instead (body.is-direct)
+    this.direct = mobile;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.05;
 
@@ -101,7 +105,7 @@ export class World {
   }
 
   _dust() {
-    const n = this.mobile ? 350 : 800;
+    const n = this.mobile ? 220 : 800;
     const pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       pos[i * 3] = (Math.random() - 0.5) * 50;
@@ -134,6 +138,7 @@ export class World {
       const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({
         vertexShader: PLANET_VERT,
         fragmentShader: NOISE + PLANET_FRAG,
+        defines: this.mobile ? { LITE: '' } : {},
         uniforms: u,
         transparent: true,
       }));
@@ -148,7 +153,7 @@ export class World {
   _particles() {
     // N specks, split evenly over the 5 planets. Each gets a spot on its
     // planet now and a spot in the signature later (setSignShape).
-    const n = (this.dustN = this.mobile ? 2600 : 6500);
+    const n = (this.dustN = this.mobile ? 1800 : 6500);
     const pos = new Float32Array(n * 3), pid = new Float32Array(n), seed = new Float32Array(n), sign = new Float32Array(n * 2);
     const v = new THREE.Vector3();
     for (let i = 0; i < n; i++) {
@@ -173,7 +178,7 @@ export class World {
       uSignC: { value: new THREE.Vector2() },
       uSignW: { value: 600 },
       uRes: { value: new THREE.Vector2(innerWidth, innerHeight) },
-      uSize: { value: this.mobile ? 2.6 : 3.2 },
+      uSize: { value: this.mobile ? 3 : 3.2 },
       uDpr: { value: this.renderer.getPixelRatio() },
     };
     this.dustPts = new THREE.Points(geo, new THREE.ShaderMaterial({
@@ -210,6 +215,7 @@ export class World {
   }
 
   _post() {
+    if (this.direct) return; // phones: no composer at all
     const c = (this.composer = new EffectComposer(this.renderer));
     c.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), this.mobile ? 0.4 : 0.5, 0.45, 0.62);
@@ -225,13 +231,18 @@ export class World {
 
   // ---------- public API ----------
 
-  /** Light mode for slow computers: fewer pixels and no bloom. */
+  /**
+   * Light mode when frames are slow: drop post-processing (bloom, grain) and
+   * render straight to the screen with fewer pixels. Phones already start
+   * there, so for them this just lowers the pixel count a little more.
+   */
   setLowQuality() {
     if (this.low) return;
     this.low = true;
-    this.renderer.setPixelRatio(1);
-    this.bloom.enabled = false;
-    this.dU.uDpr.value = 1;
+    this.direct = true;
+    const pr = this.mobile ? 0.8 : 1;
+    this.renderer.setPixelRatio(pr);
+    this.dU.uDpr.value = pr;
     this.resize();
   }
 
@@ -239,10 +250,10 @@ export class World {
     const w = innerWidth, h = innerHeight;
     this.w = w; this.h = h;
     this.renderer.setSize(w, h, false);
-    this.composer.setSize(w, h);
+    if (!this.direct) this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.post.uniforms.uRes.value.set(w, h);
+    this.post?.uniforms.uRes.value.set(w, h);
     this.dU?.uRes.value.set(w, h);
   }
 
@@ -369,9 +380,12 @@ export class World {
     this.dustPts.visible = S.dis > 0.001;
 
     // post
-    this.post.uniforms.uTime.value = t;
-    this.post.uniforms.uFlash.value = S.flash;
-
-    this.composer.render(dt);
+    if (this.direct) {
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.post.uniforms.uTime.value = t;
+      this.post.uniforms.uFlash.value = S.flash;
+      this.composer.render(dt);
+    }
   }
 }

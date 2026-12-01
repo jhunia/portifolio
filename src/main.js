@@ -31,6 +31,8 @@ const store = {
   set(k, v) { try { localStorage.setItem('wc.' + k, JSON.stringify(v)); } catch {} },
 };
 const root = document.documentElement;
+// phones/tablets: lighter CSS (no per-letter blur, simpler glows)
+if (touch) document.body.classList.add('is-touch');
 // always start the story from the top, even after a reload
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 scrollTo(0, 0);
@@ -137,6 +139,7 @@ async function loadWorld() {
   try {
     const { World } = await import('./scene.js');
     world = new World($('#world'), { mobile: touch });
+    body.classList.toggle('is-direct', world.direct); // CSS vignette when there is no post-processing
     if (import.meta.env.DEV) window.__world = world; // handy for debugging in dev only
   } catch (err) {
     console.warn('[world] WebGL unavailable, showing the text version', err);
@@ -277,7 +280,21 @@ function measure() {
   maxScroll = Math.max(1, document.documentElement.scrollHeight - innerHeight);
 }
 measure();
-addEventListener('resize', () => { measure(); world?.resize(); });
+// On phones the address bar slides in and out while scrolling, which fires
+// 'resize' constantly. Re-measuring and re-sizing the canvas each time is what
+// made scrolling stutter, so wait until resizing stops, and on touch devices
+// ignore height-only changes smaller than the address bar.
+let lastW = innerWidth, lastH = innerHeight, resizeTimer = 0;
+addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    const dw = innerWidth !== lastW, dh = Math.abs(innerHeight - lastH);
+    if (touch && !dw && dh < 160) return;
+    lastW = innerWidth; lastH = innerHeight;
+    measure();
+    world?.resize();
+  }, 150);
+});
 
 let sy = scrollY; // our eased copy of scrollY
 const actP = (name) => { const t = tops[name]; return clamp((sy - t.top + vh) / t.h); };
@@ -302,6 +319,8 @@ const inquireEl = $('[data-inquire]');
 const inquireBuild = getBuild($('.inquire__ask'));
 const builtEl = $('[data-built]');
 const sign = $('.sign');
+// the moving shine on the signature repaints it every frame: keep it still on phones
+if (touch) sign.querySelector('svg').pauseAnimations?.();
 const signLetters = $$('.sign__name tspan');
 
 function updateScroll(dt) {
@@ -471,7 +490,10 @@ function watchSpeed(dt) {
   speedTime += dt;
   if (speedTime < 2) return;
   speedChecked = true;
-  if (speedTime / speedFrames > 0.025) world.setLowQuality();
+  if (speedTime / speedFrames > 0.025) {
+    world.setLowQuality();
+    body.classList.add('is-direct');
+  }
 }
 
 // ---------- the loop ----------

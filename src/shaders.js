@@ -1,4 +1,6 @@
 // GLSL for the world. Kept as strings so Vite needs no plugin.
+// The #include <tonemapping_fragment>/<colorspace_fragment> lines convert colour
+// when drawing straight to the screen (phones); with post-processing they do nothing.
 
 // Value noise + fractal noise (fbm), shared by several shaders.
 export const NOISE = /* glsl */ `
@@ -88,6 +90,8 @@ void main(){
   vec3 col = gold * (line * (0.45 + 0.35 * major + m * 0.9) + grid) * fade * uRise;
   col += vec3(0.004, 0.003, 0.002) * m * uRise;
   gl_FragColor = vec4(vec3(0.0015, 0.0012, 0.0009) + col, 1.0); // #050403 in linear space
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -140,6 +144,8 @@ void main(){
   col += gold * uHot * 0.12;
   col += vec3(1.0, 0.82, 0.55) * edge * 2.2;
   gl_FragColor = vec4(col, uAlpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -233,5 +239,7 @@ void main(){
   float a = smoothstep(0.5, 0.0, r);
   vec3 col = mix(vec3(0.95, 0.62, 0.3), vec3(1.0, 0.9, 0.72), vT);
   gl_FragColor = vec4(col, a * vA);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
