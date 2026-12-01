@@ -34,7 +34,12 @@ export class World {
       form: 0,      // dust gathers into the signature (0..1)
       settle: 0,    // solid signature shown, most dust fades
       away: 0,      // planets ride ahead of the camera between hero and end
+      scatter: 0,   // planets leave the grid for the ring (0..1, "hand" act)
+      gather: 0,    // the ring flattens and tightens (0..1, "up" act)
     };
+    this.orbit = 0;        // how far the ring has turned
+    this.orbitScroll = 0;  // scroll-driven part of the turn, last frame
+    this.noDust = mobile;  // phones: planets fade instead of turning to dust
 
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: 'high-performance' }));
     r.setClearColor(INK, 1);
@@ -144,10 +149,20 @@ export class World {
       }));
       m.position.set(x * 1.25, y * 1.35, 0);
       m.rotation.set(0.3 + i * 0.2, i, 0.1 * i);
-      m.userData = { u, base: m.position.clone(), hot: 0, phase: i * 1.3 };
+      const a0 = Math.atan2(m.position.y, m.position.x);
+      m.userData = { u, base: m.position.clone(), hot: 0, phase: i * 1.3, a0: a0 < 0 ? a0 + Math.PI * 2 : a0 };
       this.worldGroup.add(m);
       return m;
     });
+    // ring slots: keep the planets' order around the centre, space them 72° apart,
+    // and rotate the set so every planet travels as little as possible
+    const TAU = Math.PI * 2;
+    const a0 = this.planets.map((m) => m.userData.a0);
+    const order = a0.map((_, i) => i).sort((p, q) => a0[p] - a0[q]);
+    let start = Infinity;
+    order.forEach((idx, rank) => { start = Math.min(start, a0[idx] - (rank * TAU) / 5); });
+    this.slots = [];
+    order.forEach((idx, rank) => { this.slots[idx] = start + (rank * TAU) / 5 - 0.04; });
   }
 
   _particles() {
@@ -343,7 +358,16 @@ export class World {
     // each planet comes apart in its turn, left to right
     const disK = this.dU.uDisK.value;
     for (let i = 0; i < 5; i++) disK[i] = Math.min(1, Math.max(0, S.dis * 1.6 - i * 0.15));
-    this.worldGroup.visible = pa > 0.01 && disK[0] < 1;
+    this.worldGroup.visible = pa > 0.01 && disK[4] < 1; // planet 4 is the last to go
+    // ring formation (after the hero): each planet leaves the 3-over-2 grid in
+    // turn and swings to an evenly spaced slot on a circle; the circle turns
+    // slowly (faster while you scroll) and tightens before the dust stage.
+    const ease = (x) => x * x * (3 - 2 * x);
+    const loose = ease(Math.min(1, Math.max(0, (S.scatter - 0.02) / 0.58)));
+    this.orbit += dt * 0.12 * loose + Math.max(0, S.scatter * 1.3 + S.gather * 0.7 - this.orbitScroll);
+    this.orbitScroll = S.scatter * 1.3 + S.gather * 0.7;
+    const ringR = 1.65 * (1 - 0.25 * ease(Math.min(1, Math.max(0, (S.gather - 0.62) / 0.38))));
+    const face = ease(Math.min(1, S.gather / 0.45));
     // In the middle acts the planets ride along in the upper part of the
     // view, far ahead of the camera, instead of being flown into.
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
@@ -356,15 +380,37 @@ export class World {
       const want = this.hover === i || this.focus === i ? 1 : 0;
       d.hot += (want - d.hot) * Math.min(1, dt * 6);
       d.u.uTime.value = t;
-      d.u.uAlpha.value = pa;
       d.u.uHot.value = d.hot;
-      d.u.uDis.value = disK[i];
+      if (this.noDust) {
+        // phones: no dust; the planet simply fades and shrinks away
+        d.u.uAlpha.value = pa * (1 - disK[i]);
+        d.u.uDis.value = 0;
+      } else {
+        d.u.uAlpha.value = pa;
+        d.u.uDis.value = disK[i];
+      }
       m.rotation.y += dt * (0.08 + d.hot * 0.5);
-      m.position.y = d.base.y + Math.sin(t * 0.6 + d.phase) * 0.06;
+
+      // grid spot (with a gentle bob) -> slot on the ring
+      const bx = d.base.x, by = d.base.y + Math.sin(t * 0.6 + d.phase) * 0.06;
+      const u = ease(Math.min(1, Math.max(0, (S.scatter - (0.02 + i * 0.07)) / 0.32)));
+      let x = bx, y = by, z = 0, depth = 0;
+      if (u > 0) {
+        const ang = d.a0 + (this.slots[i] - d.a0) * u - this.orbit * u;
+        const rad = Math.hypot(bx, by) + (ringR - Math.hypot(bx, by)) * u;
+        x = Math.cos(ang) * rad;
+        y = Math.sin(ang) * rad;
+        // a real orbit: the ring is tilted, so planets at the bottom come forward
+        depth = -Math.sin(ang) * (1 - face) * u;
+        z = depth * 0.9;
+      }
+      m.position.set(x, y, z);
+
       // planets pop in one after another with a small overshoot
       const a = Math.min(1, Math.max(0, S.planetsA * 1.8 - i * 0.16));
       const pop = a === 0 ? 0 : 1 + 2.2 * Math.pow(a - 1, 3) + 1.2 * Math.pow(a - 1, 2);
-      m.scale.setScalar(Math.max(0.001, pop) * (1 + d.hot * 0.12));
+      const fade = this.noDust ? 1 - 0.5 * disK[i] : 1;
+      m.scale.setScalar(Math.max(0.001, pop) * (1 + d.hot * 0.12) * (1 + 0.12 * depth) * fade);
     });
 
     // dust follows each planet wherever it is, so it comes apart where you see it
@@ -377,7 +423,7 @@ export class World {
     this.dU.uForm.value = S.form;
     this.dU.uSettle.value = S.settle;
     this.dU.uAlpha.value = pa;
-    this.dustPts.visible = S.dis > 0.001;
+    this.dustPts.visible = !this.noDust && S.dis > 0.001;
 
     // post
     if (this.direct) {

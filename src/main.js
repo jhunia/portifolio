@@ -373,6 +373,9 @@ function updateScroll(dt) {
     world.setCamera(cam.p, cam.l);
   }
   S.away = smooth(0.05, 0.6, actP('ready')) * (1 - smooth(0.0, 0.5, actP('end')));
+  // after the hero the planets break formation into a slowly turning ring
+  S.scatter = actP('hand') * (1 - smooth(0.0, 0.5, actP('end')));
+  S.gather = actP('up') * (1 - smooth(0.0, 0.5, actP('end')));
 
   // floating labels over the planets
   // planet labels: on the hero, and again at the end (all labels above there)
